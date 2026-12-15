@@ -4,7 +4,6 @@
 ## Get latest from https://github.com/github/gitignore/blob/main/VisualStudio.gitignore
 
 .env
-wwwroot/js/keys.js
 
 # User-specific files
 *.rsuser
@@ -400,3 +399,4 @@ FodyWeavers.xsd
 # JetBrains Rider
 *.sln.iml
 .vscode
+.DS_Store
