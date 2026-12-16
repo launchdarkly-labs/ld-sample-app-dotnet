@@ -6,6 +6,7 @@
 //   1. Connecting to LaunchDarkly      -> "Connect to LaunchDarkly" below
 //   2. Building a context              -> BuildContext()
 //   3. Evaluating a flag for a context -> GetProducts()
+//   4. Sending a custom event          -> AddToCart()
 
 using DotEnv.Core;
 using LaunchDarkly.Sdk;
@@ -118,17 +119,25 @@ object GetConfig()
     return new { clientSideId, shoppers };
 }
 
+// Finds the shopper the browser asked for. Falls back to the guest.
+Shopper FindShopper(string? key)
+{
+    return shoppers.FirstOrDefault(each => each.Key == key) ?? shoppers[0];
+}
+
 // GET /api/products?shopper=alex-rivera
 // Evaluates the memberPricing flag in .NET for the chosen shopper.
 object GetProducts(string? shopper)
 {
-    // Find the shopper the browser asked for. Fall back to the guest.
-    var chosen = shoppers.FirstOrDefault(each => each.Key == shopper) ?? shoppers[0];
-    var context = BuildContext(chosen);
+    var context = BuildContext(FindShopper(shopper));
 
     // Evaluate the flag. The last argument is the fallback value, used when
     // the flag does not exist or LaunchDarkly cannot be reached.
-    var memberPricing = client.BoolVariation("memberPricing", context, false);
+    //
+    // BoolVariation() gives only the value. BoolVariationDetail() also
+    // gives the reason for the value, such as which rule matched.
+    var detail = client.BoolVariationDetail("memberPricing", context, false);
+    var memberPricing = detail.Value;
 
     var pricedProducts = products.Select(product => new
     {
@@ -141,7 +150,22 @@ object GetProducts(string? shopper)
         earlyAccess = product.EarlyAccess,
     });
 
-    return new { memberPricing, products = pricedProducts };
+    return new { memberPricing, memberPricingReason = detail.Reason, products = pricedProducts };
+}
+
+// POST /api/cart?shopper=alex-rivera&product=Bucket%20Hat
+// Sends a custom event to LaunchDarkly. Metrics count these events, so
+// you can measure what a flag change does to your shoppers.
+object AddToCart(string? shopper, string? product)
+{
+    var context = BuildContext(FindShopper(shopper));
+    product ??= "";
+
+    // "add-to-cart" is the event key. A metric in LaunchDarkly listens for
+    // this key. The data is optional and can be any JSON.
+    client.Track("add-to-cart", context, LdValue.BuildObject().Add("product", product).Build());
+
+    return new { @event = "add-to-cart", product };
 }
 
 // ---------------------------------------------------------------------------
@@ -154,6 +178,7 @@ app.Urls.Add($"http://0.0.0.0:{Port}");
 
 app.MapGet("/api/config", GetConfig);
 app.MapGet("/api/products", GetProducts);
+app.MapPost("/api/cart", AddToCart);
 
 // Everything else is a plain file from the wwwroot folder. The header tells
 // browsers to check for a newer copy every time, so your edits always
